@@ -1,7 +1,7 @@
 defmodule Pulsarix.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "1.0.0"
   @source_url "https://github.com/GBMayombe/pulsarix"
 
   def project do
@@ -14,6 +14,7 @@ defmodule Pulsarix.MixProject do
       elixirc_paths: elixirc_paths(Mix.env()),
       description: description(),
       aliases: aliases(),
+      dialyzer: dialyzer(),
       deps: deps(),
       docs: docs(),
       package: package(),
@@ -47,15 +48,18 @@ defmodule Pulsarix.MixProject do
   defp deps do
     [
       {:brod, "~> 4.4"},
+      {:snappyer, "~> 1.2"},
       {:telemetry, "~> 1.3"},
+      {:nimble_options, "~> 1.1"},
 
       # Documentation
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
 
       # Test & Code Analysis
       {:mimic, "~> 2.1", only: [:test]},
-      {:excoveralls, "~> 0.18", only: [:dev, :test], runtime: false},
-      {:credo, "~> 1.7", only: [:dev, :test], runtime: false}
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
+      {:excoveralls, "~> 0.18", only: [:dev, :test], runtime: false}
     ]
   end
 
@@ -91,7 +95,24 @@ defmodule Pulsarix.MixProject do
         "compile --warnings-as-errors",
         "format --check-formatted",
         "credo --strict",
-        "coveralls.html"
+        "coveralls.html",
+        "dialyzer --format short"
+      ]
+    ]
+  end
+
+  defp dialyzer do
+    [
+      plt_add_apps: [:mix, :ex_unit],
+      plt_core_path: "_plts",
+      plt_file: {:no_warn, "_plts/pulsarix.plt"},
+      flags: [
+        :unmatched_returns,
+        :error_handling,
+        :underspecs,
+        :no_opaque,
+        :no_return,
+        :unknown
       ]
     ]
   end

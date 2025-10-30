@@ -1,111 +1,46 @@
 defmodule Pulsarix.Producer do
   @moduledoc false
 
-  use GenServer
+  use GenServer, restart: :transient
 
   require Logger
 
-  defstruct [:hosts, :topic, :client, :client_opts, :producer_opts]
+  ## API
 
-  @telemetry_event [:pulsarix, :client, :producer]
+  @doc false
+  @spec start_link(keyword()) :: GenServer.on_start()
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
-  def start_link(opts) do
-    GenServer.start_link(
-      __MODULE__,
-      opts,
-      name: __MODULE__
-    )
-  end
-
+  ## Callback
   @impl true
   def init(opts) do
-    Process.flag(:trap_exit, true)
+    {client, opts} = Keyword.pop!(opts, :client)
+    producers = Keyword.fetch!(opts, :producers)
 
-    state = %__MODULE__{
-      hosts: Keyword.fetch!(opts, :hosts),
-      topic: Keyword.fetch!(opts, :topic),
-      client: Keyword.fetch!(opts, :client),
-      client_opts: Keyword.get(opts, :client_opts, []),
-      producer_opts: Keyword.get(opts, :producer_opts, [])
-    }
-
-    {:ok, state, {:continue, :start_client_and_producer}}
+    case start_producers(client, producers) do
+      {:error, reason} -> {:stop, reason}
+      :ok -> :ignore
+    end
   end
 
-  @impl true
-  def handle_continue(:start_client_and_producer, state) do
-    start_client_and_producer(state)
+  # Internal Functions
+  defp start_producers(client, producers) do
+    Enum.reduce_while(producers, nil, fn producer, _acc ->
+      case do_start_producer(client, producer) do
+        :ok ->
+          {:cont, :ok}
 
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_info({:DOWN, _, _, _, reason}, state) do
-    Logger.warning("Client down with reason: #{inspect(reason)}")
-    start_client_and_producer(state)
-    {:noreply, state}
-  end
-
-  @impl true
-  def terminate(_reason, %{client: client}) do
-    :brod.stop_client(client)
-    :ok
-  end
-
-  # Internal functions
-  def start_client_and_producer(state) do
-    :telemetry.span(
-      @telemetry_event,
-      %{},
-      fn ->
-        state
-        |> do_start_client_and_producer()
-        |> span_result(state)
+        {:error, reason} ->
+          Logger.error("Failed to start producer with reason: #{inspect(reason)}")
+          {:halt, {:error, reason}}
       end
-    )
+    end)
   end
 
-  def do_start_client_and_producer(state) do
-    with :ok <- start_client(state),
-         :ok <- start_producer(state) do
-      {:ok, :success}
-    end
-  end
+  defp do_start_producer(client, producer) do
+    config = Keyword.fetch!(producer, :producer_config)
+    topic = Keyword.fetch!(producer, :topic)
 
-  def start_client(%__MODULE__{hosts: hosts, client: client} = state) do
-    with :ok <- :brod.start_client(hosts, client, state.client_opts),
-         pid when is_pid(pid) <- Process.whereis(client),
-         ref when is_reference(ref) <- Process.monitor(pid) do
-      :ok
-    end
-  end
-
-  def start_producer(%__MODULE__{client: client, topic: topic} = state) do
-    :ok = :brod.start_producer(client, topic, state.producer_opts)
-  end
-
-  def span_result({:ok, :success}, state) do
-    {
-      :ok,
-      %{
-        hosts: state.hosts,
-        topic: state.topic,
-        client: state.client,
-        status: :ok
-      }
-    }
-  end
-
-  def span_result(error, state) do
-    {
-      error,
-      %{
-        hosts: state.hosts,
-        topic: state.topic,
-        client: state.client,
-        status: :error,
-        reason: error
-      }
-    }
+    :brod.start_producer(client, topic, config)
   end
 end
