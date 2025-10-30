@@ -2,74 +2,53 @@ defmodule Pulsarix.ProducerTest do
   use ExUnit.Case, async: false
   use Mimic
 
-  import TestUtils
   import ExUnit.CaptureLog
+  import MockUtils
 
-  require Logger
+  alias Pulsarix.Producer
 
-  @client :some_service
-  @opts [
-    hosts: [localhost: 9092],
-    topic: "test",
-    client: @client,
-    client_opts: [],
-    producer_opts: []
-  ]
+  setup [:set_mimic_global, :mimic_brod]
 
-  @telemetry_event [:pulsarix, :client, :producer, :stop]
-
-  setup [:set_mimic_global, :mimic_brod, :attach_event_handler]
-
-  describe "start up" do
-    setup data do
-      {:ok, pid} = Pulsarix.Producer.start_link(@opts)
-
-      on_exit(fn ->
-        Process.exit(pid, :normal)
-        :telemetry.detach(data.ref)
-      end)
-
-      {:ok, data}
-    end
-
-    test "client and producers", %{ref: ref} do
-      assert_receive {@telemetry_event, ^ref, _measurements, _metadata}, 1_000
-    end
-
-    test "restart client after a crash", %{ref: ref} do
-      assert capture_log([level: :warning], fn ->
-               :brod.stop_client(@client)
-               Process.sleep(200)
-             end) =~ "Client down with reason: :stopped"
-
-      assert_receive {@telemetry_event, ^ref, _measurements, _metadata}, 1_000
-    end
+  setup do
+    Process.flag(:trap_exit, true)
+    :ok
   end
 
-  describe "invalid client" do
-    setup data do
-      {:ok, pid} =
-        @opts
-        |> Keyword.replace!(:client, :invalid_client)
-        |> Pulsarix.Producer.start_link()
+  describe "startup producers" do
+    setup do
+      opts = [
+        hosts: "localhost:9092",
+        client: :my_client,
+        client_config: [ssl: true],
+        producers: [
+          [
+            topic: "my-topic",
+            producer_config: [
+              ack_timeout: 1000,
+              required_acks: -1,
+              compression: :snappy
+            ]
+          ]
+        ]
+      ]
 
-      on_exit(fn ->
-        Process.exit(pid, :normal)
-        :telemetry.detach(data.ref)
-      end)
-
-      {:ok, data}
+      %{opts: opts}
     end
 
-    test "fail to start client", %{ref: ref} do
-      assert_receive {@telemetry_event, ^ref, _measurements,
-                      %{reason: {:error, :invalid_client}}},
-                     1_000
+    test "succeeds when client is valid", %{opts: opts} do
+      assert :ignore = Producer.start_link(opts)
     end
-  end
 
-  def attach_event_handler(_) do
-    ref = :telemetry_test.attach_event_handlers(self(), [@telemetry_event])
-    %{ref: ref}
+    @error :invalid_client
+    test "fails when client is invalid", %{opts: opts} do
+      {{:error, @error}, log} =
+        with_log(fn ->
+          opts
+          |> Keyword.put(:client, @error)
+          |> Producer.start_link()
+        end)
+
+      assert log =~ "Failed to start producer with reason: :" <> Atom.to_string(@error)
+    end
   end
 end
